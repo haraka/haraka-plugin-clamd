@@ -1,11 +1,9 @@
-// clamd
+import net from 'node:net'
 
-const net = require('node:net')
+import * as net_utils from '@haraka/net-utils'
+import * as utils from '@haraka/utils'
 
-const utils = require('haraka-utils')
-const net_utils = require('haraka-net-utils')
-
-exports.load_excludes = function () {
+export function load_excludes() {
   this.loginfo('Loading excludes file')
   const list = this.config.get('clamd.excludes', 'list', () => {
     this.load_excludes()
@@ -36,7 +34,7 @@ function parse_exclude(element) {
   return { negated, re }
 }
 
-exports.load_clamd_ini = function () {
+export function load_clamd_ini() {
   this.cfg = this.config.get(
     'clamd.ini',
     {
@@ -92,18 +90,12 @@ exports.load_clamd_ini = function () {
     UNOFFICIAL: '\\.UNOFFICIAL$',
   }
 
-  const all_reject_opts = []
-  const enabled_reject_opts = []
-  for (const opt of Object.keys(rejectPatterns)) {
-    all_reject_opts.push(rejectPatterns[opt])
-    if (!this.cfg.reject[opt]) continue
-    enabled_reject_opts.push(rejectPatterns[opt])
-  }
-
-  if (enabled_reject_opts.length) {
-    this.allRE = new RegExp(all_reject_opts.join('|'))
-    this.rejectRE = new RegExp(enabled_reject_opts.join('|'))
-  }
+  const enabled = Object.keys(rejectPatterns).filter((o) => this.cfg.reject[o])
+  this.allRE = new RegExp(Object.values(rejectPatterns).join('|'))
+  // with every category off, nothing matches and those viruses are tagged
+  this.rejectRE = enabled.length
+    ? new RegExp(enabled.map((o) => rejectPatterns[o]).join('|'))
+    : /(?!)/
 
   // resolve mismatch between docs (...attachment) and code (...attachments)
   if (this.cfg.main.only_with_attachment !== undefined) {
@@ -111,7 +103,7 @@ exports.load_clamd_ini = function () {
   }
 }
 
-exports.register = function () {
+export function register() {
   this.load_excludes()
   this.load_clamd_ini()
   // explicit hooks (not magic hook_*) so the plugin can be inherited; don't
@@ -122,7 +114,7 @@ exports.register = function () {
   }
 }
 
-exports.clamd_data = function (next, connection) {
+export function clamd_data(next, connection) {
   if (!this.cfg.main.only_with_attachments) return next()
 
   if (!this.should_check(connection)) return next()
@@ -137,7 +129,7 @@ exports.clamd_data = function (next, connection) {
   next()
 }
 
-exports.clamd_data_post = async function (next, connection) {
+export async function clamd_data_post(next, connection) {
   if (!this.should_check(connection)) return next()
 
   const txn = connection.transaction
@@ -264,7 +256,7 @@ function classify_virus(plugin, connection, virus) {
 
 // handle a single clamd result line (annotate + reject decision). I/O-free so
 // inheriting plugins can reuse it; returns next() args ([] = CONT). #3604
-exports.handle_clamd = function (connection, line) {
+export function handle_clamd(connection, line) {
   if (!connection.transaction) return []
   const parsed = parse_clamd_result(line)
   if (parsed.kind === 'clean') {
@@ -335,9 +327,11 @@ function scan_against(plugin, connection, txn, host) {
       const hp = socket.address()
       const addressInfo = hp === null ? '' : ` ${hp.address}:${hp.port}`
       connection.logdebug(plugin, `connected to host${addressInfo}`)
-      plugin.send_clamd_predata(socket, () => {
-        txn.message_stream.pipe(socket, { clamd_style: true })
-      })
+      plugin.send_clamd_predata(socket).then(
+        () => txn.message_stream.pipe(socket, { clamd_style: true }),
+        // the socket's 'error' handler settles the scan
+        () => {},
+      )
     })
 
     socket.on('line', (line) => {
@@ -389,7 +383,7 @@ function decide_virus_action(plugin, virus) {
   return { action: 'reject' }
 }
 
-exports.should_check = function (connection) {
+export function should_check(connection) {
   if (!connection?.transaction) return false
 
   const { cfg } = this
@@ -415,13 +409,23 @@ exports.should_check = function (connection) {
   return reasons.length === 0
 }
 
-exports.send_clamd_predata = (socket, cb) => {
-  socket.write('zINSTREAM\0', () => {
-    const received = 'Received: from Haraka clamd plugin\r\n'
-    const buf = Buffer.alloc(received.length + 4)
-    buf.writeUInt32BE(received.length, 0)
-    buf.write(received, 4)
-    socket.write(buf, cb)
+/**
+ * Starts a zINSTREAM scan: the command, then a first chunk holding a Received header.
+ * @param {import('node:net').Socket} socket
+ * @returns {Promise<void>} settles once both are written
+ */
+export async function send_clamd_predata(socket) {
+  const received = 'Received: from Haraka clamd plugin\r\n'
+  const chunk = Buffer.alloc(received.length + 4)
+  chunk.writeUInt32BE(received.length, 0)
+  chunk.write(received, 4)
+  await write(socket, 'zINSTREAM\0')
+  await write(socket, chunk)
+}
+
+function write(socket, data) {
+  return new Promise((resolve, reject) => {
+    socket.write(data, (err) => (err ? reject(err) : resolve()))
   })
 }
 
