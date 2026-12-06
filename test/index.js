@@ -360,6 +360,19 @@ describe('plugins/clamd', () => {
       )
     })
 
+    it('DENYSOFTs when the message stream is already piping', async () => {
+      const [code] = await run({
+        reply: 'stream: OK\0',
+        tweak: (plugin, connection) => {
+          connection.transaction.message_stream.pipe = () => {
+            throw new Error('Cannot pipe while currently piping')
+          }
+        },
+      })
+      assert.equal(code, DENYSOFT)
+      assert.match(results().err.join(), /currently piping/)
+    })
+
     it('connects over a unix domain socket', async () => {
       const sock = path.join(os.tmpdir(), `clamd-test-${process.pid}.sock`)
       const args = await run({ reply: 'stream: OK\n', host: sock })

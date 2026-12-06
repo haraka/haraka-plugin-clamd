@@ -327,11 +327,12 @@ function scan_against(plugin, connection, txn, host) {
       const hp = socket.address()
       const addressInfo = hp === null ? '' : ` ${hp.address}:${hp.port}`
       connection.logdebug(plugin, `connected to host${addressInfo}`)
-      plugin.send_clamd_predata(socket).then(
-        () => txn.message_stream.pipe(socket, { clamd_style: true }),
+      plugin
+        .send_clamd_predata(socket)
+        // pipe() throws if the stream is already being piped
+        .then(() => txn.message_stream.pipe(socket, { clamd_style: true }))
         // the socket's 'error' handler settles the scan
-        () => {},
-      )
+        .catch((err) => socket.destroy(err))
     })
 
     socket.on('line', (line) => {
