@@ -248,15 +248,14 @@ describe('plugins/clamd', () => {
   describe('clamd_data_post (full clamd exchange)', () => {
     let server
 
-    const primeTxn = () =>
-      new Promise((done) => {
-        _set_up()
-        const txn = t.connection.transaction
-        txn.message_stream.add_line('Subject: hi\r\n')
-        txn.message_stream.add_line('\r\n')
-        txn.message_stream.add_line('body\r\n')
-        txn.message_stream.add_line_end(done)
-      })
+    const primeTxn = async () => {
+      _set_up()
+      const txn = t.connection.transaction
+      txn.message_stream.add_line('Subject: hi\r\n')
+      txn.message_stream.add_line('\r\n')
+      txn.message_stream.add_line('body\r\n')
+      await txn.message_stream.add_line_end()
+    }
 
     const startClamd = (reply, host = '127.0.0.1') =>
       new Promise((resolve) => {

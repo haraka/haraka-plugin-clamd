@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- dep(dev): @haraka/test-fixtures 3
+
 ### [2.0.1] - 2026-12-05
 
 - fix: DENYSOFT when message_stream.pipe() throws
